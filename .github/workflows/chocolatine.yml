@@ -1,0 +1,101 @@
+# .github/workflows/chocolatine.yml
+# CI de l'Infinite Calc : build, tests et lint des deux versions, puis miroir si tout est vert.
+
+name: chocolatine
+
+on:
+  push:
+  pull_request:
+
+# Un seul run à la fois par branche : un nouveau push annule l'ancien run devenu inutile
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Principe du moindre privilège : le token GitHub n'a que la lecture
+permissions:
+  contents: read
+
+jobs:
+  check_cli:
+    name: CLI (C) - build, tests, lint
+    runs-on: ubuntu-24.04   # version fixée plutôt que ubuntu-latest, pour un environnement reproductible
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang make libcriterion-dev gcovr llvm libclang-rt-dev clang-tidy
+
+      - name: Build
+        run: make
+
+      # !cancelled() : les tests et le lint tournent même si le build a échoué,
+      # pour voir tous les problèmes en un seul run (le job reste rouge quoi qu'il arrive)
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: make tests_run
+
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: make lint
+
+  check_gui:
+    name: GUI (TypeScript) - build, tests, lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container: node:24   # Node 24 exigé par le README ; remplace actions/setup-node, interdite
+    defaults:
+      run:
+        working-directory: gui
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache npm
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('gui/package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+
+      - name: Install dependencies
+        id: install
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      # Comme pour la CLI, mais seulement si les dépendances sont installées,
+      # sinon les erreurs affichées n'auraient aucun sens
+      - name: Tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm test
+
+      - name: Lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run lint
+
+  mirror:
+    name: Push vers le miroir
+    needs: [check_cli, check_gui]   # ne tourne que si les deux vérifications sont vertes
+    # Seulement sur un push (pas sur une PR), et seulement si le dépôt a une URL de miroir :
+    # le dépôt miroir n'en a pas, donc le workflow copié là-bas ne tente pas de se re-mirrorer.
+    if: github.event_name == 'push' && vars.MIRROR_URL != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # le miroir a besoin de tout l'historique, pas d'un clone superficiel
+
+      - uses: yesolutions/mirror-action@v0.7.0   # version épinglée, pas @master
+        with:
+          REMOTE: ${{ vars.MIRROR_URL }}
+          GIT_SSH_PRIVATE_KEY: ${{ secrets.GIT_SSH_PRIVATE_KEY }}
+          GIT_SSH_NO_VERIFY_HOST: "true"
