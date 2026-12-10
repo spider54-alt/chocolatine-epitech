@@ -14,10 +14,12 @@ typedef char *(*operation_t)(number_t, number_t);
 
 bool bignum_is_valid(const char *str)
 {
-    if (str == NULL)
+    if (str == NULL) {
         return false;
-    if (*str == '-')
+    }
+    if (*str == '-') {
         str++;
+    }
     if (*str == '\0') {
         return false;
     }
@@ -100,15 +102,15 @@ static char *with_sign(bool neg, char *mag)
     return signed_mag;
 }
 
-static int mag_cmp(const char *a, const char *b)
+static int mag_cmp(const char *lhs, const char *rhs)
 {
-    size_t lhs_len = strlen(a);
-    size_t rhs_len = strlen(b);
+    size_t lhs_len = strlen(lhs);
+    size_t rhs_len = strlen(rhs);
 
     if (lhs_len != rhs_len) {
         return lhs_len < rhs_len ? -1 : 1;
     }
-    return strcmp(a, b);
+    return strcmp(lhs, rhs);
 }
 
 static char *mag_add(const char *lhs, const char *rhs)
